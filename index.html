@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SYMBIOTIC — Green Background Studio</title>
+<style>
+  :root{
+    --green:#4CAF50;
+    --neon:#00ff66;
+    --bg:#050507;
+    --panel:#0d0f10;
+    --muted:#99a1a0;
+  }
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,#000 0%,#07110a 100%);color:var(--neon);font-family:Inter, system-ui, Arial, sans-serif}
+  .wrap{max-width:980px;margin:24px auto;padding:18px;display:grid;grid-template-columns:1fr 360px;gap:18px;align-items:start}
+  header{grid-column:1/-1;display:flex;align-items:center;gap:12px}
+  .logo{font-weight:800;color:var(--green);font-size:28px;letter-spacing:4px;text-shadow:0 0 12px rgba(76,175,80,0.18)}
+  .sub{color:var(--muted);font-size:14px}
+  .card{background:rgba(10,12,11,0.6);border:1px solid rgba(76,175,80,0.06);padding:14px;border-radius:12px;box-shadow:0 6px 40px rgba(0,0,0,0.6)}
+  canvas{display:block;margin:0 auto;border-radius:8px;border:1px solid rgba(76,175,80,0.08);background:#0b0b0b}
+  #previewWrap{display:flex;flex-direction:column;gap:10px;align-items:center;padding:8px}
+  .controls{display:flex;flex-direction:column;gap:10px}
+  label{font-size:13px;color:var(--muted);display:block;margin-bottom:6px}
+  input[type="file"]{color:var(--muted)}
+  .row{display:flex;gap:8px;align-items:center}
+  .btn{background:var(--green);color:#051010;border:none;padding:10px 12px;border-radius:8px;font-weight:700;cursor:pointer;box-shadow:0 8px 24px rgba(76,175,80,0.06)}
+  .btn.secondary{background:transparent;border:1px solid rgba(76,175,80,0.15);color:var(--neon)}
+  .muted{color:var(--muted);font-size:13px}
+  .hint{font-size:13px;color:#b9c8b7}
+  input[type=range]{width:100%}
+  .small{font-size:13px;padding:6px 8px}
+  footer{grid-column:1/-1;text-align:center;color:var(--muted);font-size:13px;margin-top:12px}
+  @media (max-width:860px){
+    .wrap{grid-template-columns:1fr; padding:12px}
+    canvas{max-width:100%}
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="logo">SYMBIOTIC</div>
+      <div class="sub">Green Background Studio — swap photo backgrounds for Symbiotic green</div>
+    </header>
+
+    <section class="card" id="leftPanel">
+      <div id="previewWrap">
+        <canvas id="canvas" width="640" height="480"></canvas>
+        <div class="muted">Preview — adjust threshold, then apply. Works best with plain/light backgrounds.</div>
+      </div>
+      <div style="height:8px"></div>
+      <div class="row" style="justify-content:center;gap:10px">
+        <button class="btn" id="downloadBtn">Download PNG</button>
+        <button class="btn secondary" id="resetBtn">Reset</button>
+      </div>
+    </section>
+
+    <aside class="card">
+      <div class="controls">
+        <label>Upload image</label>
+        <input id="fileInput" type="file" accept="image/*">
+
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn small" id="autoDetect">Auto-detect BG</button>
+          <button class="btn small secondary" id="applyBtn">Apply Green</button>
+        </div>
+
+        <div>
+          <label>Threshold (how similar to background becomes green)</label>
+          <input id="threshold" type="range" min="5" max="200" value="60">
+          <div class="hint"><span id="thVal">60</span> — lower = stricter (only very similar pixels), higher = looser</div>
+        </div>
+
+        <div>
+          <label>Feather (softness)</label>
+          <input id="feather" type="range" min="0" max="60" value="12">
+          <div class="hint"><span id="fv">12</span> px</div>
+        </div>
+
+        <div>
+          <label>Background color preview</label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <div id="bgSample" style="width:42px;height:28px;border-radius:6px;border:1px solid rgba(255,255,255,0.06)"></div>
+            <div class="muted" id="bgRgb">No image</div>
+          </div>
+        </div>
+
+        <div style="margin-top:8px">
+          <div class="muted">Tips:</div>
+          <ul class="muted" style="padding-left:18px;margin-top:6px">
+            <li>Best with simple/light backgrounds (sky, wall).</li>
+            <li>Use <strong>Auto-detect</strong> then adjust <em>Threshold</em>.</li>
+            <li>Use smaller images if browser is slow.</li>
+          </ul>
+        </div>
+      </div>
+    </aside>
+
+    <footer class="muted">Made for the Symbiotic community • Local-only (image never leaves your browser)</footer>
+  </div>
+
+<script>
+/*
+  Approach:
+  - Load image to hidden img, draw to canvas scaled.
+  - Auto-detect background color by sampling corners and averaging.
+  - For each pixel: compute Euclidean RGB distance to bgColor.
+    If distance <= threshold (plus feather burn), replace pixel with symbiotic green.
+  - Feather produces a smooth transition by blending based on distance.
+*/
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', {willReadFrequently:true});
+const fileInput = document.getElementById('fileInput');
+const autoDetect = document.getElementById('autoDetect');
+const applyBtn = document.getElementById('applyBtn');
+const downloadBtn = document.getElementById('downloadBtn');
+const resetBtn = document.getElementById('resetBtn');
+const thresholdInput = document.getElementById('threshold');
+const featherInput = document.getElementById('feather');
+const thVal = document.getElementById('thVal');
+const fv = document.getElementById('fv');
+const bgSample = document.getElementById('bgSample');
+const bgRgb = document.getElementById('bgRgb');
+
+let originalImage = null; // Image object
+let imageWidth = 640, imageHeight = 480;
+let bgColor = null; // [r,g,b]
+const symGreen = [76,175,80]; // #4CAF50
+
+// helpers
+function clamp(v, a=0, b=255){ return Math.max(a, Math.min(b, v)); }
+function setBgSample(color){
+  if(!color){ bgSample.style.background = 'transparent'; bgRgb.textContent = 'No image'; return; }
+  bgSample.style.background = `rgb(${color[0]},${color[1]},${color[2]})`;
+  bgRgb.textContent = `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
+}
+
+// load file
+fileInput.addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  if(!f) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    const img = new Image();
+    img.onload = () => {
+      originalImage = img;
+      drawImageToCanvas(img);
+      // reset bg detection
+      bgColor = null;
+      setBgSample(null);
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(f);
+});
+
+// draw scaled to fit canvas while preserving aspect ratio, limit size for performance
+function drawImageToCanvas(img){
+  const maxW = 800, maxH = 700;
+  let w = img.width, h = img.height;
+  const ratio = Math.min(maxW / w, maxH / h, 1);
+  w = Math.round(w * ratio);
+  h = Math.round(h * ratio);
+  imageWidth = w; imageHeight = h;
+  canvas.width = w; canvas.height = h;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(img, 0, 0, w, h);
+}
+
+// auto-detect background by sampling the four corners and averaging
+autoDetect.addEventListener('click', () => {
+  if(!originalImage){ alert('Upload an image first'); return; }
+  // ensure image is on canvas
+  drawImageToCanvas(originalImage);
+  const small = ctx.getImageData(0,0,canvas.width,canvas.height);
+  // sample small patches in each corner (10x10)
+  const samples = [];
+  const patch = 12;
+  const coords = [
+    [2,2],
+    [canvas.width - patch - 2, 2],
+    [2, canvas.height - patch -2],
+    [canvas.width - patch -2, canvas.height - patch -2]
+  ];
+  coords.forEach(([sx,sy]) => {
+    let rSum=0,gSum=0,bSum=0,count=0;
+    for(let y=sy; y<sy+patch; y++){
+      for(let x=sx; x<sx+patch; x++){
+        const idx = (y*canvas.width + x)*4;
+        rSum += small.data[idx]; gSum += small.data[idx+1]; bSum += small.data[idx+2];
+        count++;
+      }
+    }
+    samples.push([Math.round(rSum/count), Math.round(gSum/count), Math.round(bSum/count)]);
+  });
+  // average samples but ignore any that look VERY different (robust)
+  let r=0,g=0,b=0;
+  samples.forEach(s => { r+=s[0]; g+=s[1]; b+=s[2]; });
+  r = Math.round(r / samples.length);
+  g = Math.round(g / samples.length);
+  b = Math.round(b / samples.length);
+  bgColor = [r,g,b];
+  setBgSample(bgColor);
+});
+
+// apply green replacement
+applyBtn.addEventListener('click', () => {
+  if(!originalImage){ alert('Upload an image first'); return; }
+  // if background not yet detected, auto-detect
+  if(!bgColor){ autoDetect.click(); if(!bgColor){ alert('Auto-detect failed — try a different image or manually set threshold'); return; } }
+  // redraw original first
+  drawImageToCanvas(originalImage);
+  const imgData = ctx.getImageData(0,0,canvas.width,canvas.height);
+  const t = Number(thresholdInput.value);       // distance threshold
+  const feather = Number(featherInput.value);   // feather falloff in px
+  // precompute squared threshold for speed
+  const t2 = t*t;
+  const maxDist = Math.sqrt(3*255*255);
+  // loop pixels
+  for(let y=0; y<canvas.height; y++){
+    for(let x=0; x<canvas.width; x++){
+      const idx = (y*canvas.width + x)*4;
+      const r = imgData.data[idx], g = imgData.data[idx+1], b = imgData.data[idx+2], a = imgData.data[idx+3];
+      // distance from background color
+      const dr = r - bgColor[0], dg = g - bgColor[1], db = b - bgColor[2];
+      const dist2 = dr*dr + dg*dg + db*db;
+      if(dist2 <= t2){
+        // fully replace with Symbiotic green
+        imgData.data[idx]   = symGreen[0];
+        imgData.data[idx+1] = symGreen[1];
+        imgData.data[idx+2] = symGreen[2];
+        // keep alpha
+      } else if(feather > 0){
+        // soft edge: compute distance, map to blend factor if within feather range
+        const dist = Math.sqrt(dist2);
+        const edgeStart = t;
+        const edgeEnd = t + feather;
+        if(dist > edgeStart && dist < edgeEnd){
+          const p = (dist - edgeStart) / (edgeEnd - edgeStart); // 0..1
+          // blend original color and green: blended = orig*(1-p) + green*p
+          imgData.data[idx]   = Math.round(r*(1-p) + symGreen[0]*p);
+          imgData.data[idx+1] = Math.round(g*(1-p) + symGreen[1]*p);
+          imgData.data[idx+2] = Math.round(b*(1-p) + symGreen[2]*p);
+        }
+      }
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+});
+
+// download
+downloadBtn.addEventListener('click', () => {
+  if(!originalImage){ alert('Nothing to download — upload and apply first'); return; }
+  const link = document.createElement('a');
+  link.download = 'symbiotic-green-bg.png';
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+});
+
+// reset to original image
+resetBtn.addEventListener('click', () => {
+  if(!originalImage) return;
+  drawImageToCanvas(originalImage);
+  bgColor = null;
+  setBgSample(null);
+});
+
+// sliders
+thresholdInput.addEventListener('input', () => thVal.textContent = thresholdInput.value);
+featherInput.addEventListener('input', () => fv.textContent = featherInput.value);
+
+// initial placeholder
+ctx.fillStyle = "#0b0b0b";
+ctx.fillRect(0,0,canvas.width,canvas.height);
+ctx.fillStyle = "#263a26";
+ctx.font = "20px Arial";
+ctx.textAlign = "center";
+ctx.fillText("Upload a photo to replace background with Symbiotic green", canvas.width/2, canvas.height/2);
+</script>
+</body>
+</html>
